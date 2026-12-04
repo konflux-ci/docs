@@ -77,9 +77,15 @@ while IFS= read -r nav_path; do
   module=$(echo "$nav_path" | sed 's|modules/\([^/]*\)/nav\.adoc|\1|')
 
   section_emitted=false
-  declare -A seen_files=()
+  # Pages are collected in nav order and printed once the whole nav is read.
+  # A page is labeled after its first direct link; a page that the nav only
+  # links through anchors (such as the Kubernetes API references) is labeled
+  # with the names of all those anchors instead.
+  page_keys=()
+  declare -A seen_files=() page_labels=() anchor_labels=()
 
-  while IFS= read -r line; do
+  # The second condition keeps the last line when the file has no final newline
+  while IFS= read -r line || [[ -n "$line" ]]; do
     [[ -z "$line" ]] && continue
     [[ "$line" =~ ^include:: ]] && continue
     [[ "$line" =~ ^// ]] && continue
@@ -103,8 +109,12 @@ while IFS= read -r nav_path; do
       target="${BASH_REMATCH[1]}"
       label=$(echo "${BASH_REMATCH[2]}" | subst_attrs)
 
-      # Skip fragment-only links (anchors within an already-linked page)
-      [[ "$target" == *"#"* ]] && continue
+      # An anchor link (page.adoc#section) refers to the page holding the anchor
+      anchored=false
+      if [[ "$target" == *"#"* ]]; then
+        target="${target%%#*}"
+        anchored=true
+      fi
 
       # Resolve cross-module references (e.g. end-to-end:building-olm.adoc)
       resolved_module="$module"
@@ -115,28 +125,41 @@ while IFS= read -r nav_path; do
       fi
       file_target="${file_target#page\$}"
 
-      # Deduplicate within the same module nav
-      file_key="${resolved_module}/${file_target}"
-      if [ -n "${seen_files[$file_key]+x}" ]; then
-        continue
-      fi
-      seen_files[$file_key]=1
-
       adoc_file="$MODULES_DIR/$resolved_module/pages/$file_target"
       [ -f "$adoc_file" ] || continue
 
-      url="${RAW_BASE}/${resolved_module}/pages/${file_target}"
-      desc=$(get_description "$adoc_file")
+      # Deduplicate within the same module nav
+      file_key="${resolved_module}/${file_target}"
+      if [ -z "${seen_files[$file_key]+x}" ]; then
+        seen_files[$file_key]=1
+        page_keys+=("$file_key")
+      fi
 
-      if [ -n "$desc" ]; then
-        printf -- '- [%s](%s): %s\n' "$label" "$url" "$desc"
-      else
-        printf -- '- [%s](%s)\n' "$label" "$url"
+      if [ "$anchored" = true ]; then
+        anchor_labels[$file_key]+="${anchor_labels[$file_key]:+, }${label}"
+      elif [ -z "${page_labels[$file_key]+x}" ]; then
+        page_labels[$file_key]="$label"
       fi
     fi
   done < "$nav_file"
 
-  unset seen_files
+  for file_key in "${page_keys[@]}"; do
+    resolved_module="${file_key%%/*}"
+    file_target="${file_key#*/}"
+    label="${page_labels[$file_key]:-${anchor_labels[$file_key]}}"
+
+    adoc_file="$MODULES_DIR/$resolved_module/pages/$file_target"
+    url="${RAW_BASE}/${resolved_module}/pages/${file_target}"
+    desc=$(get_description "$adoc_file")
+
+    if [ -n "$desc" ]; then
+      printf -- '- [%s](%s): %s\n' "$label" "$url" "$desc"
+    else
+      printf -- '- [%s](%s)\n' "$label" "$url"
+    fi
+  done
+
+  unset page_keys seen_files page_labels anchor_labels
 done < <(get_nav_files)
 
 } > "$OUTPUT_FILE"
