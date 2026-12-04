@@ -167,6 +167,8 @@ spec:
 
 NOTE: To troubleshoot any issues you might experience when you enable prefetch builds for `pip` with source dependencies, see the link:https://hermetoproject.github.io/hermeto/pip/#troubleshooting[Hermeto documentation]
 
+NOTE: If the prefetch fails because a package with a Rust extension ships a `Cargo.lock` file that does not match its `Cargo.toml` file, ask the maintainers of the package to fix the lockfile, or prefetch a wheel for that package as described in the next section. As a temporary workaround, you can xref:permissive-mode[relax this check with permissive mode].
+
 === Building by enabling the prefetching of wheels
 
 In case you don't want to build every dependency from source, Hermeto can be configured to also fetch wheels alongside the source distributions:
@@ -433,6 +435,45 @@ include::partial${context}-prefetch-hermeto-note.adoc[]
 ====
 
 include::partial${context}-prefetch-experimental.adoc[]
+
+== [[permissive-mode]]Relaxing input checks with permissive mode
+
+By default, Hermeto runs in _strict_ mode: when your project does not meet an input requirement, the `prefetch-dependencies` task fails. In _permissive_ mode, Hermeto reports the same problems as warnings in the task logs and continues the prefetch.
+
+In {ProductName} builds, permissive mode relaxes the following checks:
+
+* `gomod`: the contents of the `vendor` directory differ from what `go mod vendor` produces.
+* `cargo`: the `Cargo.lock` file is missing or out of sync with `Cargo.toml`. Hermeto generates a new lockfile, so the resolved dependency versions can change between builds. The same check applies to the Rust extensions of Python packages that you prefetch with `pip`.
+* `yarn`: the `yarn.lock` file of a Yarn 3.x or 4.x project contains plain Git dependencies.
+
+For the current list of relaxed checks, see link:https://hermetoproject.github.io/hermeto/latest/configuration/#modes[Modes] in the Hermeto documentation.
+
+[WARNING]
+====
+* Permissive mode weakens the guarantees that prefetching provides. The prefetched dependencies might differ from the ones that your repository declares, and the SBOM might be incomplete or inaccurate. Hermeto adds an annotation to the SBOM for every check that it relaxes.
+* Builds that run the `prefetch-dependencies` task in permissive mode violate the Conforma link:https://conforma.dev/docs/policy/packages/release_prefetch_dependencies.html#prefetch_dependencies__mode_not_permissive[prefetch_dependencies.mode_not_permissive] rule, which the `redhat` and `redhat_security` policy collections include. If the policy that verifies your releases uses this rule, the release fails.
+
+Use permissive mode only as a temporary workaround, for example when a dependency that you do not maintain ships an outdated `Cargo.lock` file. Fix the underlying problem as soon as possible.
+====
+
+.Procedure
+
+. In your `.tekton/` PipelineRun files, in the `.spec.pipelineSpec.tasks` section, find the entry with `name: prefetch-dependencies`. Add the `mode` parameter to the list of parameters:
+
++
+[source,yaml]
+----
+    tasks:
+      # ...
+      - name: prefetch-dependencies
+        params:
+          # ...existing params
+          - name: mode
+            value: permissive
+        # ...
+----
+
+To return to the default behavior, remove the `mode` parameter or set it to `strict`.
 
 == [[netrc]]Creating the netrc secret
 
