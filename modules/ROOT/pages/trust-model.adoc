@@ -73,7 +73,7 @@ Signed provenance proves who attested, not that the attestation is correct.
 
 {ProductName} separates work into two types of Kubernetes namespaces, and a different team controls each:
 
-* A *xref:glossary:index.adoc#tenant-namespace[tenant namespace]* is where developers create applications, build components, and run tests. Developers have link:https://konflux-ci.dev/architecture/ADR/0011-roles-and-permissions.html[role-based access] and can read secrets stored there.
+* A *xref:glossary:index.adoc#tenant-namespace[tenant namespace]* is where developers create applications, build components, and run tests. Developers have link:https://konflux-ci.dev/architecture/ADR/0011-roles-and-permissions/[role-based access] and can read secrets stored there.
 
 * A *xref:glossary:index.adoc#managed-namespace[managed namespace]* is where release pipelines execute. It holds the release pipeline definitions, the xref:compliance:index.adoc[Conforma policies] that gate releases, and the credentials for signing and pushing artifacts to production registries. A separate team (typically SREs or release engineers) controls this namespace.
 
