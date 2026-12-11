@@ -28,7 +28,7 @@ spec:
           repository: "quay.io/konflux-ci/my-team-tasks/task-echo"
           tags:
             - "{{ oci_version }}"
-            - "{{ oci_version }}-{{ timestamp }}"
+            - "{{ oci_version }}-{{ release_timestamp }}"
     pyxis:
       secret: pyxis-prod-secret
       server: production
