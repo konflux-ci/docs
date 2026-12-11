@@ -82,7 +82,7 @@ metadata:
   namespace: <your-namespace>  # Replace with your NS
 subjects:
 - kind: ServiceAccount
-  name: <your-service-account-name>  # Replace with your SA name  
+  name: <your-service-account-name>  # Replace with your SA name
 roleRef:
   kind: Role
   name: scheduled-build-role
@@ -123,10 +123,10 @@ spec:
                 - |
                   #!/bin/bash
                   set -euo pipefail
-                  
+
                   <3>
                   kubectl annotate components/<your-component-name> build.appstudio.openshift.io/request=trigger-pac-build --overwrite
-                  
+
                   echo "[INFO] Annotation complete"
           serviceAccountName: <your-SA-name> <4>
           restartPolicy: OnFailure <5>
@@ -150,6 +150,23 @@ $ kubectl apply -f scheduled-build-cronjob.yaml
 ====
 Alternatively, if your organization uses a GitOps workflow, add the manifest to your Git repository.
 ====
+
+=== Test the CronJob manually
+
+To test the CronJob without waiting for its scheduled time, create a one-off `Job` from it:
+
+[NOTE]
+====
+You need at least the **Maintainer** or **Admin** Konflux RBAC role in the namespace to create the
+test job.
+====
+
+[source,bash]
+----
+$ kubectl create job <test-job-name> --from=cronjob/<your-cronjob-name> -n <your-namespace>
+----
+
+This creates a job immediately using the CronJob's pod template, including the same container, `ServiceAccount`, and command. Check the job and its pod to confirm that it completed successfully.
 
 === Other Resources
 
