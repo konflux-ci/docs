@@ -4,9 +4,9 @@
 
 {ProductName} build pipelines allow you to apply multiple custom tags to your container images. This tagging is handled by separate `apply-tags` task. The custom tags can be configured in three ways:
 
-. <<using-konflux-label>>
 . <<using-additional-tags-parameter>>
 . <<using-dynamic-metadata-in-tags>>
+. <<using-konflux-label>>
 
 [NOTE]
 ====
@@ -16,28 +16,6 @@ These can be combined and used together.
 .Additional Considerations
 * **Tag Uniqueness**: Ensure your tagging strategy generates unique and meaningful tags. Using timestamps or commit SHAs as part of the tag helps with uniqueness.
 * **`latest` Tag**: Be cautious when applying the `latest` tag. It's typically reserved for the most recent stable build from the main development branch. You might want to add a condition in your `apply-tags` task or `PipelineRun` to only apply `latest` for main branch pushes. This will help to reduce the occurrence of race conditions which would apply the tag to a non-latest build.
-
-[[using-konflux-label]]
-== Using konflux.additional-tags image label in your Containerfile
-
-You can specify the additional custom tags directly in your Containerfile by using the *konflux.additional-tags* label, e.g.:
-
-[source,dockerfile]
-----
-LABEL konflux.additional-tags="tag1"
-----
-
-If you want to specify multiple tags, they have to be separated by space or a comma, e.g.:
-
-[source,dockerfile]
-----
-LABEL konflux.additional-tags="tag1 tag2"
-----
-
-[source,dockerfile]
-----
-LABEL konflux.additional-tags="tag1, tag2"
-----
 
 [[using-additional-tags-parameter]]
 == Using ADDITIONAL_TAGS parameter for apply-tags task
@@ -93,5 +71,31 @@ By using the `apply-tags` task with dynamically constructed tag names, you can a
 
 [NOTE]
 ====
-To see all available dynamic variables, please see the dynamic variables section in the https://pipelinesascode.com/docs/guide/authoringprs/#dynamic-variables[Pipeline as Code documentation]
+To see all available dynamic variables, please see the dynamic variables section in the https://pipelinesascode.com/docs/guides/creating-pipelines/#dynamic-variables[Pipeline as Code documentation]
 ====
+
+[[using-konflux-label]]
+== Using image label in your Containerfile
+
+You can specify the additional custom tags directly in your Containerfile by using a label.
+The label name to read tags from should be provided as `ADDITIONAL_TAGS_FROM_LABEL` task parameter.
+Tags are comma or whitespace separated in the label value.
+
+For example, let's assume that `ADDITIONAL_TAGS_FROM_LABEL` parameter has the *konflux.additional-tags* value:
+
+[source,dockerfile]
+----
+LABEL konflux.additional-tags="tag1"
+----
+
+If you want to specify multiple tags, they have to be separated by space or a comma, e.g.:
+
+[source,dockerfile]
+----
+LABEL konflux.additional-tags="tag1 tag2"
+----
+
+[source,dockerfile]
+----
+LABEL konflux.additional-tags="tag1, tag2"
+----
