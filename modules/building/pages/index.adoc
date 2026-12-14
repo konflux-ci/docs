@@ -5,6 +5,7 @@ When creating a component, {ProductName} will push a Tekton PipelineRun to your 
 
 == Additional resources [[additional-resources]]
 
+* If your namespace is being migrated to {ProductName}'s new Component model, see xref:building:migrating-to-new-component-model.adoc[Migrating to the new Component model] for what to expect.
 * The sample pipelines that you can initially configure your components with depend on the {ProductName} deployment. This might include the pipelines provided by xref:installing:enabling-builds.adoc#available-pipelines[{ProductName}] or other additional pipelines.
 * If you want to change the configured pipeline for your component after it is onboarded, see xref:building:reconfiguring-build-pipeline.adoc#changing-pipelines[reconfiguring the build pipeline].
 * Since the Tekton PipelineRuns use link:https://pipelinesascode.com[Pipelines as Code] to trigger the jobs on the cluster, you can also use any of the link:https://pipelinesascode.com/docs/guide/authoringprs/#default-parameters[default parameters] in the PipelineRuns in your git repositories.

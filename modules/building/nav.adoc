@@ -40,3 +40,5 @@
 *** xref:scheduled-builds.adoc[Scheduled builds with CronJobs]
 *** xref:activation-keys-subscription.adoc[Using Red Hat subscription content]
 *** xref:apply-task-migrations.adoc[Applying task migrations]
+** Migration
+*** xref:migrating-to-new-component-model.adoc[Migrating to the new Component model]
