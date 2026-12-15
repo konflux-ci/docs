@@ -3,8 +3,8 @@
 
 The Snyk test is available to run at build time in the default pipelines, but it requires additional configuration to enable. This procedural example illustrates a build-time test that requires the configuration of a custom secret.
 
-The `sast-snyk-check` task uses the Snyk Code tool to perform static application security testing (SAST). 
-Specifically, the Snyk check scans an application's source code for potential security vulnerabilities, 
+The `sast-snyk-check` task uses the Snyk Code tool to perform static application security testing (SAST).
+Specifically, the Snyk check scans an application's source code for potential security vulnerabilities,
 including SQL injection, cross-site scripting (XSS), and code injection attack vulnerabilities.
 
 [NOTE]
@@ -51,13 +51,14 @@ Snyk Code must be enabled within your Organization settings for the SAST scan to
 
 .. The *Add secret* page displays options for your new secret. Specify the following:
 
-... For *Secret for*, select *Build*.
-
 ... From the *Secret type* drop-down menu, choose *Key/value secret*.
 
-... From the *Secret name* drop-down menu, select *snyk-secret*.
+... In the *Secret name* input field, type *snyk-secret*.
+
+... In the *Key* input field, type *snyk_token*.
 
 ... Paste your Snyk token into the *Upload the file with value for your key or paste its contents* field.
+
 ... Click *Add secret* to save it.
 
 You have now enabled the Snyk task for your build pipeline.
