@@ -3,7 +3,7 @@
 
 == Accessing Images in Private Repositories
 
-The {ProductName} integration Tekton pipelines use the `konflux-integration-runner` service account or, for a component snapshot, the `its-pipeline-<component-name>` service account of the component under test. See xref:testing:integration/creating.adoc#service-account-of-the-integration-pipelinerun[Service account of the integration PipelineRun].
+The {ProductName} integration Tekton pipelines use the `konflux-integration-runner` service account by default. A PipelineRun for a component snapshot can use the `its-pipeline-<component-name>` service account of the component under test instead, when the integration test scenario asks for it. See xref:testing:integration/creating.adoc#service-account-of-the-integration-pipelinerun[Service account of the integration PipelineRun].
 Tekton automatically mounts all secrets which are linked to the service account of a PipelineRun to the PipelineRun and its Tasks. All your component image registry secrets are automatically linked to the `konflux-integration-runner` service account.
 
 Before {ProductName} creates a PipelineRun that uses `its-pipeline-<component-name>`, it also links the secrets that are linked to `konflux-integration-runner` to that service account. A secret that you link to `konflux-integration-runner` is therefore available to the integration PipelineRuns of both service accounts.
