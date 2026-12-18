@@ -445,6 +445,6 @@ TEST_OUTPUT example:
 ----
 
 For more information about standardized Tekton results in {ProductName}, visit
-link:https://konflux-ci.dev/architecture/ADR/0030-tekton-results-naming-convention.html[Tekton Results Naming Convention]
+link:https://konflux-ci.dev/architecture/ADR/0030-tekton-results-naming-convention/[Tekton Results Naming Convention]
 or
 xref:testing:integration/standardized-outputs.adoc[Standardized outputs]
