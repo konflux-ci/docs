@@ -103,6 +103,8 @@ In {ProductName}, from the *Applications* view, select the application build you
 * Select the *Logs* tab.
 * Alternatively, you can click *build-container*. When the right panel opens, select the *Logs* tab to see a partial view of the log for that build.
 
+NOTE: If the `prefetch-dependencies` task fails because your project does not meet a Hermeto input requirement, and you cannot fix the input right away, you can try xref:permissive-mode[permissive mode] as a temporary workaround.
+
 == [[gomod]]Enabling prefetch builds for `gomod`
 
 .Prerequisites
@@ -433,6 +435,37 @@ include::partial${context}-prefetch-hermeto-note.adoc[]
 ====
 
 include::partial${context}-prefetch-experimental.adoc[]
+
+== [[permissive-mode]]Relaxing input checks with permissive mode
+
+By default, Hermeto runs in _strict_ mode: when your project does not meet an input requirement, the `prefetch-dependencies` task fails. In _permissive_ mode, Hermeto reports the same problems as warnings in the task logs and continues the prefetch. For the checks that permissive mode relaxes, see link:https://hermetoproject.github.io/hermeto/latest/configuration/#modes[Modes] in the Hermeto documentation.
+
+[WARNING]
+====
+* *Builds that run the `prefetch-dependencies` task in permissive mode violate the Conforma link:https://conforma.dev/docs/policy/packages/release_prefetch_dependencies.html#prefetch_dependencies__mode_not_permissive[prefetch_dependencies.mode_not_permissive] rule, which the `redhat` and `redhat_security` policy collections include. Conforma integration tests and releases that use a policy with this rule fail.*
+* Permissive mode weakens the guarantees that prefetching provides. The prefetched dependencies might differ from the ones that your repository declares, and the SBOM might be incomplete or inaccurate. Hermeto adds an annotation to the SBOM for every check that it relaxes.
+
+Use permissive mode only as a temporary workaround, for example when a dependency that you do not maintain ships an outdated `Cargo.lock` file. Fix the underlying problem as soon as possible.
+====
+
+.Procedure
+
+. In your `.tekton/` PipelineRun files, in the `.spec.pipelineSpec.tasks` section, find the entry with `name: prefetch-dependencies`. Add the `mode` parameter to the list of parameters:
+
++
+[source,yaml]
+----
+    tasks:
+      # ...
+      - name: prefetch-dependencies
+        params:
+          # ...existing params
+          - name: mode
+            value: permissive
+        # ...
+----
+
+To return to the default behavior, remove the `mode` parameter or set it to `strict`.
 
 == [[netrc]]Creating the netrc secret
 
