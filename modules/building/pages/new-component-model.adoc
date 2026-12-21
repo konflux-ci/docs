@@ -1,0 +1,705 @@
+= {ProductName}'s new Component model
+:description: An introduction to {ProductName}'s new Component model, from the simplest possible Component to its full set of features, with worked examples.
+
+{ProductName} is introducing a new Component model that lets a single `Component` manage multiple branches — called *versions* — at once, instead of requiring a separate Component (and Application) per branch. This page explains all of the new model's features.
+
+[NOTE]
+====
+If your namespace has already been (or is about to be) automatically migrated from the old model, see xref:migrating-to-new-component-model.adoc[Migrating to {ProductName}'s new Component model] instead — that page covers what the migration does to your existing resources and pipeline runs. This page is for understanding and hand-authoring new-model resources from scratch.
+====
+
+[[old-versus-new-at-a-glance]]
+== 1. Old versus new, at a glance
+
+{ProductName} currently has two Component models, distinguished by their API group:
+
+[cols="1,1,1", options="header"]
+|===
+|
+| Old model
+| New model
+
+| API group
+| `appstudio.redhat.com`
+| `konflux-ci.dev`
+
+| Kinds
+| `Application`, `Component`, `ImageRepository`
+| `ComponentGroup`, `Component`, `ImageRepository`
+|===
+
+The two things that change the most:
+
+* A new-model `Component` can hold *one or more versions* (`spec.source.versions[]`), and each version can use a different branch. The old model only ever built one implicit "version" per Component, so managing several branches meant creating several Components.
+* The old model's `Application` resource doesn't exist in the new model. Its role — grouping components together — is taken over by `ComponentGroup`, a separate resource owned by integration-service rather than build-service. This page focuses on `Component`; see xref:testing:integration/component-groups/index.adoc[Component Groups] for grouping and release-structure concerns.
+
+[[key-differences-from-old-model]]
+== 2. Key differences from the old model
+
+Beyond the two biggest changes already called out above (multi-version Components, `ComponentGroup` replacing `Application`), these are the other things most likely to trip up anyone coming from the old model:
+
+* The git URL moved from `spec.source.git.url` in the old model to `spec.source.url`.
+* The Dockerfile path field moved and was renamed: the old model's `spec.source.git.dockerfileUrl` becomes `spec.source.dockerfilePath` / `spec.source.versions[].dockerfilePath`.
+* `spec.source.versions[].revision` is always required and explicit. The old model let you omit `revision` and it would resolve against the repository's actual default branch at onboarding time; the new model never does that, and only supports branches — not tags.
+* There's no `spec.application` or `spec.componentName` — a Component's identity is just `metadata.name`.
+* `ImageRepository` labels and annotations changed:
+** The component-link label `appstudio.redhat.com/component` becomes `build.konflux-ci.dev/component`.
+** The `image-controller.appstudio.redhat.com/update-component-image` annotation becomes `build.konflux-ci.dev/update-component-image`.
+** The `image-controller.appstudio.redhat.com/skip-repository-deletion` annotation becomes `build.konflux-ci.dev/skip-repository-deletion`.
+* The old model's `build.appstudio.openshift.io/request: configure-pac[-no-mr]` annotation is replaced by `spec.actions.create-pipeline-configuration-pr` — see <<requesting-actions,section 10>>. Unlike the old model, which proposed the pipeline run configuration PR automatically on onboarding, the new model never creates one unless you explicitly request it this way.
+* The old model's `build.appstudio.openshift.io/request: trigger-pac-build` annotation is replaced by `spec.actions.trigger-push-build`/`trigger-push-builds` — see <<requesting-actions,section 10>>.
+* Specifying a build pipeline moves from an annotation to the spec: the old model's `build.appstudio.openshift.io/pipeline` annotation (a JSON string with `name`/`bundle`) becomes `spec.default-build-pipeline`, treated as the default for every version, which a version can override with its own `spec.source.versions[].build-pipeline` — see <<pipeline-resolution,section 6>> — which also adds the option to split pull-request and push builds into separate pipelines, something the old model's single annotation couldn't do.
+* The new-model `Component` itself doesn't use any labels or annotations — everything the old model expressed that way (requesting actions, reporting status via `build.appstudio.openshift.io/status`) is now a `spec.actions` request or a `status` field instead (see <<reading-component-status,section 13>>).
+
+[[the-simplest-possible-component]]
+== 3. The simplest possible Component, with a generated repository via ImageRepository, no pipeline run configuration PR
+
+Here's a minimal new-model Component — one version, no pipeline run configuration PR (see <<multiple-versions-one-shared-pipeline,section 7>> for that). It doesn't set `spec.containerImage` either: pairing it with an `ImageRepository` lets the image-controller fill that in for you once it reconciles, via the `build.konflux-ci.dev/update-component-image: 'true'` annotation:
+
+[source,yaml]
+----
+apiVersion: konflux-ci.dev/v1alpha1
+kind: Component
+metadata:
+  name: my-component
+  namespace: my-tenant
+spec:
+  # no containerImage — the image-controller will fill this in based on the ImageRepository below
+  source:
+    url: https://github.com/my-org/my-repo
+    versions:
+    - name: main
+      revision: main
+---
+apiVersion: konflux-ci.dev/v1alpha1
+kind: ImageRepository
+metadata:
+  name: imagerepository-for-my-component
+  namespace: my-tenant
+  labels:
+    build.konflux-ci.dev/component: my-component # links this ImageRepository to the Component
+  annotations:
+    build.konflux-ci.dev/update-component-image: 'true' # tells the image-controller to set the Component's containerImage
+spec:
+  image:
+    name: my-tenant/my-component # namespace name is added as a prefix automatically if not already included
+    visibility: public
+----
+
+Applying just this much is enough for the controller to onboard the `main` version: it creates/updates the Pipelines-as-Code `Repository` for your git repository (setting up a webhook too, unless you're using the GitHub App), and populates `status` accordingly. Since `spec.actions.create-pipeline-configuration-pr` isn't set, it does *not* propose a pipeline run configuration PR. See <<requesting-actions,section 10>> for requesting that PR once you're ready for builds.
+
+A few more things worth noting about this example:
+
+* `spec.source.versions[].context` defaults to `""` (the repository root), set per-version (see <<multiple-versions-no-pipeline,section 5>>).
+* `dockerfilePath` defaults to `Dockerfile`, overridable either per-version (`spec.source.versions[].dockerfilePath`) or component-wide (`spec.source.dockerfilePath`), with the per-version value taking precedence (see <<multiple-versions-no-pipeline,section 5>>).
+* The `ImageRepository`'s `build.konflux-ci.dev/component: my-component` label is what links it to the Component — without it, the `build.konflux-ci.dev/update-component-image: 'true'` annotation has nothing to update and is ignored.
+* Until `spec.containerImage` is set (either explicitly or by the image-controller), `status.message` on the Component explains what it's waiting for — see <<reading-component-status,section 13>>.
+
+[[setting-containerimage-explicitly]]
+== 4. Using your own image repository, without ImageRepository, no pipeline run configuration PR
+
+If you don't want to use the repository generated for you through Konflux's image-controller, and instead want to use your own custom image repository, set `spec.containerImage` explicitly instead, and skip the `ImageRepository` pairing entirely:
+
+[source,yaml]
+----
+apiVersion: konflux-ci.dev/v1alpha1
+kind: Component
+metadata:
+  name: my-component
+  namespace: my-tenant
+spec:
+  containerImage: quay.io/my-org/my-tenant/my-component
+  source:
+    url: https://github.com/my-org/my-repo
+    versions:
+    - name: main
+      revision: main
+----
+
+Otherwise this is identical to <<the-simplest-possible-component,section 3>> — just with `spec.containerImage` set up front and no `ImageRepository` needed.
+
+Without an `ImageRepository`, the image-controller never provisions push credentials for this repository or links them to the component's build `ServiceAccount` — you're responsible for creating a push secret for your repository and linking it to the component's build `ServiceAccount` yourself.
+
+[[multiple-versions-no-pipeline]]
+== 5. Multiple versions, no pipeline run configuration PR
+
+A Component can track several branches as versions, one `spec.source.versions[]` entry each — no pipeline run configuration PR (see <<multiple-versions-one-shared-pipeline,section 7>> for that). A version's `revision` doesn't have to be unique either: two or more versions can point at the same branch, each with its own `context`/`dockerfilePath`:
+
+[source,yaml]
+----
+apiVersion: konflux-ci.dev/v1alpha1
+kind: Component
+metadata:
+  name: my-operator
+  namespace: my-tenant
+spec:
+  containerImage: quay.io/my-org/my-tenant/my-operator
+  source:
+    url: https://github.com/my-org/my-operator
+    versions:
+    - name: v4.19
+      revision: release-4.19
+      # context and dockerfilePath both default: "" (repository root) and "Dockerfile"
+    - name: v4.20
+      revision: release-4.20
+      # context and dockerfilePath both default: "" (repository root) and "Dockerfile"
+    - name: v4.20-rpms
+      revision: release-4.20
+      # context defaults to "" (repository root)
+      dockerfilePath: rpms/rpms.Dockerfile
+    - name: v4.20-bundle
+      revision: release-4.20
+      context: bundle/
+      dockerfilePath: bundle/bundle.Dockerfile
+----
+
+Each version onboards independently — its own `status.versions[]` entry — but none of them get a pipeline run configuration PR until you request one. `v4.20`, `v4.20-rpms`, and `v4.20-bundle` all track the same `release-4.20` branch, useful for building more than one image from a single branch:
+
+* `v4.20` — context `""` (repository root, the default), Dockerfile `Dockerfile` (the default).
+* `v4.20-rpms` — context `""` (the default), Dockerfile `rpms/rpms.Dockerfile`.
+* `v4.20-bundle` — context `bundle/`, Dockerfile `bundle/bundle.Dockerfile`.
+
+[IMPORTANT]
+====
+`spec.source.versions[].name` doesn't have to be cluster-name-safe as typed — the controller sanitizes it first (lowercased, anything that isn't `a-z0-9-` replaced with `-`, leading/trailing `-` trimmed) before using it. All versions' sanitized names must be unique — for example, `v4.20` and `V4.20!` would both become `v4-20`, causing conflict. On every reconcile, the controller re-checks all of `spec.source.versions[]` for this, and stops reconciling the Component entirely — reporting an error in `status.message` instead — until they're all unique again.
+====
+
+[[pipeline-resolution]]
+== 6. One version, requesting a pipeline run configuration PR
+
+This section covers onboarding with a pipeline run configuration PR. If you want {ProductName} to create a pipeline run configuration PR, you have to request it via the `spec.actions.create-pipeline-configuration-pr` action (covered in detail later, in <<requesting-actions,section 10>>) — it's never created without that action. The PR this creates adds PipelineRun definitions for both pull-request and push builds, based on the pipelines configured. Those pipelines can come from different places:
+
+* `default-build-pipeline` — set at the Component level (`spec.default-build-pipeline`), shared by every version that doesn't override it.
+* A version's own `build-pipeline` — set under that version in `spec.source.versions[]`, overrides `default-build-pipeline` for that version only.
+
+`default-build-pipeline` and a version's own `build-pipeline` each accept either a combined `pull-and-push` field, or separate `pull` and `push` fields — but not both: `pull-and-push` can't be combined with `pull` or `push` within the same `default-build-pipeline` or version `build-pipeline`; specifying both is causing a validation error.
+
+For each version, the controller resolves `pull` and `push` independently, in this order of precedence:
+
+1. The version's own `build-pipeline`.
+2. The Component's `default-build-pipeline`.
+3. The cluster's default pipeline, from build-service's `build-pipeline-config` ConfigMap.
+
+The `spec:` snippets below all assume the same surrounding Component shown in variant a — only `default-build-pipeline`/`build-pipeline` changes.
+
+=== a. No pipeline specified — cluster default pipeline is used
+
+[source,yaml]
+----
+apiVersion: konflux-ci.dev/v1alpha1
+kind: Component
+metadata:
+  name: my-component
+  namespace: my-tenant
+spec:
+  containerImage: quay.io/my-org/my-tenant/my-component
+  source:
+    url: https://github.com/my-org/my-repo
+    versions:
+    - name: main
+      revision: main
+      # no build-pipeline
+  # no default-build-pipeline either
+  actions:
+    create-pipeline-configuration-pr:
+      version: main
+----
+
+A pipeline run configuration PR is created for the `main` version. Both its pull-request and push PipelineRuns use the cluster's default pipeline, from build-service's `build-pipeline-config` ConfigMap, because `default-build-pipeline` isn't set, and the `main` version doesn't have its own `build-pipeline` either.
+
+=== b. `default-build-pipeline` specifies `pull-and-push`
+
+[source,yaml]
+----
+spec:
+  default-build-pipeline:
+    pull-and-push:
+      pipelinespec-from-bundle:
+        name: docker-build-oci-ta
+        bundle: latest
+----
+
+A pipeline run configuration PR is created for the `main` version. Both its pull-request and push PipelineRuns use `default-build-pipeline.pull-and-push`, because the `main` version has no `build-pipeline` of its own.
+
+=== c. Version specifies `pull-and-push` pipeline
+
+[source,yaml]
+----
+spec:
+  source:
+    url: https://github.com/my-org/my-repo
+    versions:
+    - name: main
+      revision: main
+      build-pipeline:
+        pull-and-push:
+          pipelinespec-from-bundle:
+            name: docker-build-oci-ta
+            bundle: latest
+----
+
+A pipeline run configuration PR is created for the `main` version. Both its pull-request and push PipelineRuns use the `main` version's own `build-pipeline.pull-and-push`, because a version's own `build-pipeline` always takes precedence.
+
+=== d. Version specifies separate `pull`/`push` pipelines
+
+[source,yaml]
+----
+spec:
+  source:
+    url: https://github.com/my-org/my-repo
+    versions:
+    - name: main
+      revision: main
+      build-pipeline:
+        pull:
+          pipelinespec-from-bundle:
+            name: docker-build-oci-ta
+            bundle: latest
+        push:
+          pipelinespec-from-bundle:
+            name: docker-build-multi-platform-oci-ta
+            bundle: latest
+----
+
+A pipeline run configuration PR is created for the `main` version. Its pull-request and push PipelineRuns use different pipelines, because the `main` version's own `build-pipeline` sets separate `pull` and `push` pipelines.
+
+=== e. `default-build-pipeline` specifies `pull-and-push`, version specifies only `pull` pipeline
+
+[source,yaml]
+----
+spec:
+  default-build-pipeline:
+    pull-and-push:
+      pipelinespec-from-bundle:
+        name: docker-build-oci-ta
+        bundle: latest
+  source:
+    url: https://github.com/my-org/my-repo
+    versions:
+    - name: main
+      revision: main
+      build-pipeline:
+        pull:
+          pipelinespec-from-bundle:
+            name: docker-build-multi-platform-oci-ta
+            bundle: latest
+----
+
+A pipeline run configuration PR is created for the `main` version. Its pull-request PipelineRun uses the `main` version's own `build-pipeline.pull`, because the `main` version sets that itself. Its push PipelineRun uses `default-build-pipeline.pull-and-push`, because the `main` version has no `push` of its own.
+
+=== f. `pull` pipeline specified on both `default-build-pipeline` and the version, `push` pipeline not specified anywhere
+
+[source,yaml]
+----
+spec:
+  default-build-pipeline:
+    pull:
+      pipelinespec-from-bundle:
+        name: docker-build-oci-ta
+        bundle: latest
+  source:
+    url: https://github.com/my-org/my-repo
+    versions:
+    - name: main
+      revision: main
+      build-pipeline:
+        pull:
+          pipelinespec-from-bundle:
+            name: docker-build-multi-platform-oci-ta
+            bundle: latest
+----
+
+A pipeline run configuration PR is created for the `main` version. Its pull-request PipelineRun uses the `main` version's own `build-pipeline.pull`, because the `main` version sets that itself. Its push PipelineRun uses the cluster's default pipeline, from build-service's `build-pipeline-config` ConfigMap, because the `main` version has no `push` of its own, and `default-build-pipeline` doesn't specify one either.
+
+[[multiple-versions-one-shared-pipeline]]
+== 7. Multiple versions, requesting pipeline run configuration PRs
+
+`default-build-pipeline` and each version's own `build-pipeline` resolve per version exactly as described in <<pipeline-resolution,section 6>> — here's that resolution shown across several versions of one Component, each configured differently:
+
+[source,yaml]
+----
+apiVersion: konflux-ci.dev/v1alpha1
+kind: Component
+metadata:
+  name: my-operator
+  namespace: my-tenant
+spec:
+  containerImage: quay.io/my-org/my-tenant/my-operator
+  source:
+    url: https://github.com/my-org/my-operator
+    versions:
+    - name: v1
+      revision: release-v1
+      # no build-pipeline
+    - name: v2
+      revision: release-v2
+      build-pipeline:
+        pull-and-push:
+          pipelinespec-from-bundle:
+            name: docker-build
+            bundle: latest
+    - name: v3
+      revision: release-v3
+      build-pipeline:
+        pull:
+          pipelinespec-from-bundle:
+            name: docker-build
+            bundle: latest
+        push:
+          pipelinespec-from-bundle:
+            name: docker-build-multi-platform-oci-ta
+            bundle: latest
+    - name: v4
+      revision: release-v4
+      build-pipeline:
+        push:
+          pipelinespec-from-bundle:
+            name: docker-build-multi-platform-oci-ta
+            bundle: latest
+  default-build-pipeline:
+    pull-and-push:
+      pipelinespec-from-bundle:
+        name: docker-build-oci-ta
+        bundle: latest
+----
+
+* `v1` has no `build-pipeline` of its own, so both its pull-request and push PipelineRuns use the pipeline from `default-build-pipeline.pull-and-push`.
+* `v2` has its own `build-pipeline.pull-and-push`, so both its pull-request and push PipelineRuns use the pipeline from `build-pipeline.pull-and-push`.
+* `v3` has its own separate `build-pipeline.pull` and `build-pipeline.push`, so its pull-request PipelineRun uses the pipeline from `build-pipeline.pull`, and its push PipelineRun uses the pipeline from `build-pipeline.push`.
+* `v4` has its own `build-pipeline.push` only. Its push PipelineRun uses the pipeline from `build-pipeline.push`, and its pull-request PipelineRun falls back to the pipeline from `default-build-pipeline.pull-and-push`.
+
+[[choosing-how-a-pipeline-is-specified]]
+== 8. Choosing how a pipeline is specified
+
+Whether it's `default-build-pipeline` or a per-version `build-pipeline`, `pull-and-push`, `push`, and `pull` each accept *exactly one* of three ways to point at a pipeline:
+
+[cols="1,2", options="header"]
+|===
+| Option
+| Use when
+
+| `pipelinespec-from-bundle` (`name` + `bundle`)
+| You want one of {ProductName}'s maintained pipelines. `bundle: latest` tracks the current recommended bundle image from build-service's pipeline-config ConfigMap.
+
+| `pipelineref-by-name` (a string)
+| You maintain your own pipeline definition committed in `.tekton/` in your repository, referenced by name.
+
+| `pipelineref-by-git-resolver` (`url` + `revision` + `pathInRepo`)
+| Your pipeline definition lives in a (possibly different) git repository.
+|===
+
+`pipelinespec-from-bundle` resolves the pipeline up front and inserts it inline as the PipelineRun's `pipelineSpec`. `pipelineref-by-name` and `pipelineref-by-git-resolver` instead leave the PipelineRun with a `pipelineRef`, resolved at run time.
+
+NOTE: `pipelineref-by-git-resolver.url` must use the same git provider as `spec.source.url` (for example, both GitHub, or both the same GitLab instance) — it can point at a different repository, but not at a different provider.
+
+*Example using one of {ProductName}'s maintained pipelines:*
+
+[source,yaml]
+----
+spec:
+  default-build-pipeline:
+    pull-and-push:
+      pipelinespec-from-bundle:
+        name: docker-build-oci-ta
+        bundle: latest
+----
+
+*Example using a custom pipeline from your own repo, by name:*
+
+[source,yaml]
+----
+spec:
+  default-build-pipeline:
+    pull-and-push:
+      pipelineref-by-name: my-custom-pipeline
+----
+
+*Example using a pipeline from a separate pipelines repository:*
+
+[source,yaml]
+----
+spec:
+  default-build-pipeline:
+    pull-and-push:
+      pipelineref-by-git-resolver:
+        url: https://github.com/my-org/our-pipelines.git
+        revision: main
+        pathInRepo: pipelines/push.yaml
+----
+
+[[repository-settings]]
+== 9. Repository settings
+
+`spec.repository-settings` allows to configure the Pipelines-as-Code `Repository` resource {ProductName} manages for this component:
+
+[source,yaml]
+----
+spec:
+  repository-settings:
+    comment-strategy: disable_all
+    github-app-token-scope-repos:
+    - my-org/my-repo
+    - my-org/another-repo
+----
+
+* `comment-strategy` controls how much PipelineRun status gets commented back onto pull requests (passed straight through to the Repository CR's `comment_strategy`). For GitHub, it only applies when the GitHub App isn't used.
+* `github-app-token-scope-repos` scopes the GitHub App token issued for this component's pipeline runs to the listed repositories (passed through as `github_app_token_scope_repos`).
+
+Both are reflected back in `status.repository-settings` once applied.
+
+[IMPORTANT]
+====
+There's only one `Repository` resource per git repository URL in the cluster. If more than one Component shares a URL, `spec.repository-settings` is written to that same shared `Repository` resource by every one of them — so they all need to set the same `repository-settings`, otherwise whichever Component reconciles most recently wins and silently overwrites the others' settings.
+====
+
+[[requesting-actions]]
+== 10. Requesting actions: pipeline run configuration PRs and rebuilds
+
+`spec.actions` is different from the rest of the spec: it's a one-shot request, not a setting to maintain. The controller processes whatever you set there and then removes it from `spec.actions` once handled.
+
+[IMPORTANT]
+====
+If you manage this Component through a GitOps repository (for example, `konflux-release-data`), synced by ArgoCD, `spec.actions` should be synced only once — when ArgoCD first creates the resource. Make sure ArgoCD is configured that way; otherwise it will cause a race between the Konflux Build Service operator and ArgoCD, since the controller clears `spec.actions` once it processes it, and ArgoCD would otherwise re-apply the committed value on every sync. With that configured correctly, any `spec.actions` value you commit afterward isn't applied to the already-existing live resource, so later action requests (a rebuild, or re-requesting the configuration PR) have to be made by editing the live resource directly — `oc edit`, the OpenShift console, or the {ProductName} UI — not by committing to `konflux-release-data`.
+====
+
+=== Requesting a pipeline run configuration PR
+
+`spec.actions.create-pipeline-configuration-pr` accepts `all-versions`, `version`, and `versions`. Without it, a version onboards without a pipeline run configuration PR.
+
+*Example requesting a PR for every version:*
+
+[source,yaml]
+----
+spec:
+  actions:
+    create-pipeline-configuration-pr:
+      all-versions: true
+----
+
+A pipeline run configuration PR is created for every version of the Component.
+
+*Example requesting a PR for several versions:*
+
+[source,yaml]
+----
+spec:
+  actions:
+    create-pipeline-configuration-pr:
+      versions: [v4.21, v4.22]
+----
+
+A pipeline run configuration PR is created for `v4.21` and `v4.22` only.
+
+*Example requesting a PR for one version:*
+
+[source,yaml]
+----
+spec:
+  actions:
+    create-pipeline-configuration-pr:
+      version: v4.21
+----
+
+A pipeline run configuration PR is created for `v4.21` only.
+
+*Example combining all three:*
+
+[source,yaml]
+----
+spec:
+  actions:
+    create-pipeline-configuration-pr:
+      all-versions: true
+      version: v4.21
+      versions: [v4.22, v4.23]
+----
+
+`all-versions` takes precedence over `version`/`versions`, so a pipeline run configuration PR is still created for every version of the Component — `version` and `versions` are ignored.
+
+=== Triggering a rebuild for push pipeline
+
+*Example retriggering one version:*
+
+[source,yaml]
+----
+spec:
+  actions:
+    trigger-push-build: v4.21
+----
+
+A push `PipelineRun` is retriggered for `v4.21`.
+
+*Example retriggering several versions:*
+
+[source,yaml]
+----
+spec:
+  actions:
+    trigger-push-builds: [v4.21, v4.22]
+----
+
+A push `PipelineRun` is retriggered for both `v4.21` and `v4.22`.
+
+*Example mixing both fields:*
+
+[source,yaml]
+----
+spec:
+  actions:
+    trigger-push-build: v4.21
+    trigger-push-builds: [v4.21, v4.22]
+----
+
+Both fields can be set together — duplicates between them are removed before processing, so a push `PipelineRun` is retriggered once each for `v4.21` and `v4.22`.
+
+[[skip-offboarding-pr]]
+== 11. Skipping the offboarding PR
+
+By default, removing a version (or deleting the whole Component) triggers a cleanup PR against your repository. Set `spec.skip-offboarding-pr: true` to suppress that:
+
+[source,yaml]
+----
+spec:
+  skip-offboarding-pr: true
+----
+
+[[skip-builds]]
+== 12. Skipping builds for a version
+
+Set `spec.source.versions[].skip-builds: true` to temporarily stop triggering builds for an already-onboarded version, without removing the version or its PipelineRuns from your repository:
+
+[source,yaml]
+----
+spec:
+  source:
+    url: https://github.com/my-org/my-repo
+    versions:
+    - name: main
+      revision: main
+      skip-builds: true
+----
+
+Under the hood, the pipeline run configuration PR adds `&& builds_enabled == "true"` to each proposed PipelineRun's `pipelinesascode.tekton.dev/on-cel-expression` annotation, and the controller sets `builds_enabled` as a parameter on the Pipelines-as-Code `Repository` resource, filtered to that branch. If you maintain your own `.tekton/` PipelineRuns instead of using the proposed PR, you need to add that `builds_enabled == "true"` condition to their `on-cel-expression` annotations yourself for `skip-builds` to have any effect on them.
+
+`builds_enabled` is set per *branch* on the `Repository` resource, not per version, so `skip-builds` (which defaults to `false` when unset) is effectively per-revision: if two or more versions share the same `revision`, that branch's builds are only skipped when *all* of them have `skip-builds: true`.
+
+There's only one `Repository` resource per git repository URL in the cluster. The new model's multi-version support reduces the need for multiple Components against the same URL, but doesn't prevent it — if you still have more than one Component sharing a URL, they all share that one `Repository` resource too, so each Component's `skip-builds` settings for overlapping branches are written to it, and whichever Component reconciles most recently wins for that branch's `builds_enabled` value.
+
+[[reading-component-status]]
+== 13. Reading Component status
+
+Everything under `status` is written by the controller — you never set it yourself, but it's worth knowing what's there when troubleshooting:
+
+[source,yaml]
+----
+status:
+  message: "waiting for spec.containerImage to be set (often by ImageRepository with annotation build.konflux-ci.dev/update-component-image)"
+  pac-repository: repository-cr-name
+  repository-settings:
+    comment-strategy: disable_all
+    github-app-token-scope-repos:
+    - my-org/my-repo
+  versions:
+  - name: v4.21
+    revision: release-4.21
+    onboarding-status: succeeded
+    configuration-merge-url: https://github.com/my-org/my-operator/pull/42
+    onboarding-time: 29 May 2024 15:11:16 UTC
+    skip-builds: false
+  - name: v4.22
+    revision: release-4.22
+    onboarding-status: failed
+    message: pipeline for v4.22 doesn't exist
+    skip-builds: false
+----
+
+* `status.message` is a Component-wide error, independent of any specific version — the example above shows what it looks like while waiting for `spec.containerImage`; if the GitHub App isn't installed on your repository instead, it reads `Failed to get git client: 70: GitHub Application is not installed in user repository`.
+* `pac-repository` is the name of the Pipelines-as-Code `Repository` resource managing this Component's git repository, in the same namespace. Since that name is derived from the git URL, Components that share a source URL show the same `pac-repository` name.
+* `repository-settings` reflects back `spec.repository-settings` once applied (see <<repository-settings,section 9>>).
+* `status.versions[]` has one entry per version that's been processed by onboarding. Removing a version from `spec.source.versions[]` removes its entry here too (after offboarding completes).
+* `onboarding-status` is only ever `succeeded` or `failed`.
+* `onboarding-time` is only present once onboarding has actually succeeded. `configuration-merge-url` is only present once a pipeline run configuration PR has actually been created for that version via `create-pipeline-configuration-pr`.
+
+[[field-reference]]
+== 14. Field reference, condensed
+
+[cols="2,1,3", options="header"]
+|===
+| Field
+| Required?
+| Notes
+
+| `spec.source.url`
+| Yes
+| Git repository URL, immutable after creation. Must start with `https://` — enforced by the CRD.
+
+| `spec.source.versions[]`
+| No
+| Omitted/empty means an onboarded-but-empty component ("shell"); add versions later.
+
+| `spec.source.versions[].name`
+| Yes (per version)
+| User-defined, sanitized to lowercase alphanumeric + hyphens; must be unique after sanitizing.
+
+| `spec.source.versions[].revision`
+| Yes (per version)
+| No default-branch resolution — always explicit.
+
+| `spec.source.versions[].context`
+| No
+| Defaults to `""` (repository root).
+
+| `spec.source.dockerfilePath` / `spec.source.versions[].dockerfilePath`
+| No
+| Defaults to `Dockerfile`; a version without its own `dockerfilePath` falls back to `spec.source.dockerfilePath`.
+
+| `spec.source.versions[].skip-builds`
+| No, default `false`
+| Disables builds for that version without removing it — see <<skip-builds,section 12>>; actually skips the branch only once every version sharing that `revision` sets it to `true`.
+
+| `spec.default-build-pipeline` / `spec.source.versions[].build-pipeline`
+| No
+| Only used when a pipeline run configuration PR is requested; a version without its own `build-pipeline`, with no `default-build-pipeline` set either, falls back to the cluster's default pipeline — see <<pipeline-resolution,section 6>>. Either `pull-and-push`, or `pull` and/or `push` separately — not both; exactly one of `pipelinespec-from-bundle`, `pipelineref-by-name`, `pipelineref-by-git-resolver` per `pull-and-push`/`push`/`pull` — see <<choosing-how-a-pipeline-is-specified,section 8>>.
+
+| `spec.containerImage`
+| No
+| Set explicitly, or left for the image-controller to complete via a linked `ImageRepository`. Not required by the CRD, but the Component won't be processed until it's set one way or the other.
+
+| `spec.repository-settings`
+| No
+| `comment-strategy`, `github-app-token-scope-repos` — passed through to the PaC `Repository` CR.
+
+| `spec.actions.*`
+| No
+| One-shot requests, cleared from the spec once processed.
+
+| `spec.skip-offboarding-pr`
+| No, default `false`
+| Suppresses the cleanup PR on version/component removal.
+|===
+
+[[pipeline-run-naming]]
+== 15. PipelineRun differences from the old model
+
+When a pipeline run configuration PR is created, the files it proposes, and the PipelineRun's own labels and annotations, differ from the old model:
+
+* File names: `.tekton/<component-name>-<version-name>-push.yaml` / `.tekton/<component-name>-<version-name>-pull-request.yaml`. The old model only had `.tekton/<component-name>-push.yaml` / `.tekton/<component-name>-pull-request.yaml`, since it never had more than one implicit version per Component.
+* `metadata.name`: `<component-name>-<version-name>-on-push` / `<component-name>-<version-name>-on-pull-request` — same old-model pattern, without the version-name segment.
+* Labels:
+** `appstudio.openshift.io/application` is dropped — there's no Application resource in the new model.
+** `appstudio.openshift.io/component` becomes `build.konflux-ci.dev/component`.
+** `pipelines.appstudio.openshift.io/type` becomes `pipelines.konflux-ci.dev/type`.
+** `build.konflux-ci.dev/version` is new, identifying which version this PipelineRun builds.
+* Annotations:
+** `build.appstudio.redhat.com/commit_sha` becomes `build.konflux-ci.dev/commit_sha`.
+** `build.appstudio.openshift.io/repo` becomes `build.konflux-ci.dev/repo`.
+** `build.appstudio.redhat.com/target_branch` becomes `build.konflux-ci.dev/target_branch`.
+** `pipelinesascode.tekton.dev/on-cel-expression` adds a `builds_enabled == "true"` condition.
+
+[[see-also]]
+== See also
+
+* xref:migrating-to-new-component-model.adoc[Migrating to {ProductName}'s new Component model] — a guide to what the migration does to your existing resources and pipeline runs.
+* xref:testing:integration/component-groups/index.adoc[Component Groups] — grouping, nesting, ordering, and release structure.
+* xref:imagerepository.adoc[Customizing ImageRepository] — image visibility, credentials, and other ImageRepository settings (unchanged between models).
+* https://github.com/konflux-ci/architecture/blob/main/ADR/0056-revised-component-model.md[ADR 0056: Revised Component Model] — the full design rationale and roadmap.

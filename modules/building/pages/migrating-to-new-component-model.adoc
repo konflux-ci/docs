@@ -3,6 +3,8 @@
 
 This page explains what happens when your namespace is migrated from the old Component model to the new one.
 
+NOTE: This page is about the migration process itself. See xref:new-component-model.adoc[{ProductName}'s new Component model] if you need an introduction to the new model itself.
+
 [IMPORTANT]
 ====
 If you'd rather not have your namespace migrated automatically, contact the migration team *before* migration happens so they can exclude your tenant from it. Exclusion is only possible for a whole namespace at a time, not for individual components within one. If you take this route, you're responsible for migrating to the new model yourself, by hand, instead of going through the automatic process described below.
@@ -34,14 +36,28 @@ Two things to note from that table:
 == 1. What actually happens, step by step
 
 . *New-model resources are generated for you.* A migration script reads your existing old-model `Component` and `ImageRepository` resources straight from the cluster and generates their new-model equivalents: `Component`, `ImageRepository`, `ComponentGroup`, and `Snapshot`. Nothing is deleted or changed on the cluster at this point — this is all done offline, against a snapshot of the cluster data.
+. *Pipelines-as-Code `Repository` resources are reused, not recreated.* There's only one `Repository` CR per git repository URL in the cluster, and the new-model Component reconciles that same resource your old-model Component already used, rather than getting a fresh one of its own. If your `Repository` was ever updated by hand with a `github_app_token_scope_repos` value, the generated new-model Component carries that forward as `spec.repository-settings.github-app-token-scope-repos` (see xref:new-component-model.adoc#repository-settings[Repository settings] for details):
++
+[source,yaml]
+----
+spec:
+  repository-settings:
+    github-app-token-scope-repos:
+    - my-org/my-repo
+----
++
+[IMPORTANT]
+====
+If you're migrating to the new model by hand yourself instead of going through the automatic process, you have to set `repository-settings.github-app-token-scope-repos` on the new-model Component yourself too — otherwise `github_app_token_scope_repos` is cleared from the `Repository` resource once the new-model Component takes over reconciling it.
+====
 . *Processing of all old-model `Component` and `ImageRepository` resources is disabled on the cluster being migrated.* Any changes you make to an existing old-model `Component` or `ImageRepository` aren't picked up by the controller anymore, and any new old-model `Component` or `ImageRepository` resources you create aren't processed either.
 . *The generated files are added to `konflux-release-data`.* Each namespace's folder in that repository gets the new YAML files, and its `kustomization.yaml` is updated to list them alongside your existing old-model resources. One merge request covers this for an entire cluster at once — every migrated namespace on that cluster is included together, not a separate merge request per namespace.
 . *The MR is merged.* Once merged, ArgoCD — which continuously syncs `konflux-release-data` to the clusters — picks up the new files and creates the new-model resources on the cluster. Your old-model resources are *not* removed at this point; both models coexist for a while.
-. *The migration team adds the `perform_migration` annotation to your new-model Component(s).* This isn't something you do yourself — it's done for you, in batches, after step 4, once the new resources are confirmed present on the cluster. It tells the build controller: "go migrate the pipeline runs for this component now." The controller then looks at your component's git repository, finds the existing pipeline run files in `.tekton/`, rewrites them for the new model, and opens a pull request directly against your repository with the changes (see <<what-happens-to-your-pipeline-runs,section 11>>). If no matching pipeline run file is found there, no pull request is opened and you need to make the same changes yourself by hand (see <<if-you-dont-have-pipeline-runs-in-tekton,section 12>>).
+. *The migration team adds the `perform_migration` annotation to your new-model Component(s).* This isn't something you do yourself — it's done for you, in batches, after step 5, once the new resources are confirmed present on the cluster. It tells the build controller: "go migrate the pipeline runs for this component now." The controller then looks at your component's git repository, finds the existing pipeline run files in `.tekton/`, rewrites them for the new model, and opens a pull request directly against your repository with the changes (see <<what-happens-to-your-pipeline-runs,section 11>>). If no matching pipeline run file is found there, no pull request is opened and you need to make the same changes yourself by hand (see <<if-you-dont-have-pipeline-runs-in-tekton,section 12>>).
 . You review and merge that pull request like any other change to your repository. Once merged, your builds run under the new model. Until you merge it, your pipeline runs stay unmigrated and keep referencing your old-model component.
 . Some time after migration is complete everywhere (typically weeks), your old-model `Component` and `ImageRepository` resources are removed from `konflux-release-data` and from the clusters. By that point your pipeline runs should already be running on the new model, so this has no effect on your builds.
 
-You don't need to do anything for steps 1-5 — they're done for you. Step 6 is the one place you're asked to act: review and merge a PR in your own repo. The exception is if you don't have pipeline runs in `.tekton/` (or don't use Pipelines-as-Code) — then step 5 can't open that PR for you, and you need to make the equivalent changes by hand instead, per <<if-you-dont-have-pipeline-runs-in-tekton,section 12>>.
+You don't need to do anything for steps 1-6 — they're done for you. Step 7 is the one place you're asked to act: review and merge a PR in your own repo. The exception is if you don't have pipeline runs in `.tekton/` (or don't use Pipelines-as-Code) — then step 6 can't open that PR for you, and you need to make the equivalent changes by hand instead, per <<if-you-dont-have-pipeline-runs-in-tekton,section 12>>.
 
 [[how-your-components-get-grouped]]
 == 2. How your components get grouped
@@ -624,12 +640,12 @@ Each generated new-model YAML file follows a fixed naming pattern, based on the 
 
 If a filename would collide with one already used in your namespace's `konflux-release-data` folder, migration appends `-new` before the `.yaml` extension (repeating that if `-new` collides too) rather than overwriting anything that's already there.
 
-As mentioned in step 3 of <<what-actually-happens-step-by-step,section 1>>, each of these files is also added to your namespace's `kustomization.yaml` (its `resources:` list) alongside your existing old-model resources — you don't need to add them yourself.
+As mentioned in step 4 of <<what-actually-happens-step-by-step,section 1>>, each of these files is also added to your namespace's `kustomization.yaml` (its `resources:` list) alongside your existing old-model resources — you don't need to add them yourself.
 
 [[what-happens-to-your-pipeline-runs]]
 == 11. What happens to your pipeline runs (`perform_migration`)
 
-Once your new-model Component exists on the cluster and the migration team adds the `perform_migration` annotation to it (not something you do yourself — see step 5 in <<what-actually-happens-step-by-step,section 1>>), the build controller looks in your repository's `.tekton/` directory (at each version's branch/revision) for the existing pipeline run files, rewrites them for the new model, and opens a pull request directly on your repository — one pull request per branch, not per version: if several of your versions build from the same branch, their pipeline runs are all updated together in that one pull request.
+Once your new-model Component exists on the cluster and the migration team adds the `perform_migration` annotation to it (not something you do yourself — see step 6 in <<what-actually-happens-step-by-step,section 1>>), the build controller looks in your repository's `.tekton/` directory (at each version's branch/revision) for the existing pipeline run files, rewrites them for the new model, and opens a pull request directly on your repository — one pull request per branch, not per version: if several of your versions build from the same branch, their pipeline runs are all updated together in that one pull request.
 
 Here's what changes, illustrated with the `test-component-gamma` component from <<example-3-several-components-become-one-component-with-versions,section 5>> (old component `test-component-gamma`, new component `test-component-gamma`, version `main`). This is an illustrative example, not a file pulled from a real repository — but every change shown follows exactly the rules the controller applies.
 
@@ -746,7 +762,7 @@ There are two variants of this: you may be fine with *which* old components migr
 . In `konflux-release-data`, add new Component and/or ImageRepository YAML files based on the content of the ones migration already generated for you, changing only what you actually want different: `metadata.name` on the Component and/or the ImageRepository, and the ImageRepository's `build.konflux-ci.dev/component` label (to keep pointing at your renamed Component). Leave everything else — `spec.source`, the `migration_map` annotation, the build pipeline — as generated, since none of that depends on the resource's own name.
 . Update the `ComponentGroup` file to reference your new Component name instead of the migration-generated one.
 . Merge that pull request and wait for it to sync to the cluster.
-. Manually add `perform_migration: "true"` to your new Component yourself — this is normally something the migration team does for you (<<what-actually-happens-step-by-step,section 1>>, step 5), but since this Component wasn't the one migration generated, you need to trigger it yourself. This causes the build controller to open a fresh pipeline-run migration pull request in your repository, this time built against your chosen Component name.
+. Manually add `perform_migration: "true"` to your new Component yourself — this is normally something the migration team does for you (<<what-actually-happens-step-by-step,section 1>>, step 6), but since this Component wasn't the one migration generated, you need to trigger it yourself. This causes the build controller to open a fresh pipeline-run migration pull request in your repository, this time built against your chosen Component name.
 . Once that's all confirmed working, go back to `konflux-release-data` and remove the original migration-generated Component/ImageRepository YAML (the ones you replaced), and close the pull request from <<what-happens-to-your-pipeline-runs,section 11>> you left unmerged above.
 
 [[dont-like-the-grouping]]
