@@ -1,5 +1,6 @@
 * xref:index.adoc[Building]
 ** Getting started
+*** xref:new-component-model.adoc[New Component model]
 *** xref:creating.adoc[Creating applications and components]
 **** xref:creating-github.adoc[Onboarding a component from GitHub]
 **** xref:creating-gitlab.adoc[Onboarding a component from GitLab]
