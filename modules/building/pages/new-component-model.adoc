@@ -444,6 +444,11 @@ spec:
 
 * `comment-strategy` controls how much PipelineRun status gets commented back onto pull requests (passed straight through to the Repository CR's `comment_strategy`). For GitHub, it only applies when the GitHub App isn't used.
 * `github-app-token-scope-repos` scopes the GitHub App token issued for this component's pipeline runs to the listed repositories (passed through as `github_app_token_scope_repos`).
++
+[NOTE]
+====
+Every repository listed in `github-app-token-scope-repos` must also be onboarded in {ProductName} in the same namespace as the Component that sets this field, with its own `Repository` CR, and have the {ProductName} GitHub App installed in it. They don't need to have any PipelineRuns configured.
+====
 
 Both are reflected back in `status.repository-settings` once applied.
 
